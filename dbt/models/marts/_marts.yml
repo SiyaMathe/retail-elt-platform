@@ -1,0 +1,148 @@
+version: 2
+
+models:
+  - name: dim_customer
+    description: SCD Type 2 customer dimension. One row per customer version.
+    config:
+      contract: {enforced: true}
+    columns:
+      - name: customer_sk
+        data_type: varchar
+        constraints: [{type: not_null}]
+        data_tests: [unique]
+      - name: customer_id
+        data_type: integer
+        constraints: [{type: not_null}]
+      - name: customer_name
+        data_type: varchar
+      - name: email
+        data_type: varchar
+      - name: city
+        data_type: varchar
+      - name: country_code
+        data_type: varchar
+      - name: segment
+        data_type: varchar
+      - name: is_deleted
+        data_type: boolean
+      - name: version_number
+        data_type: integer
+      - name: valid_from
+        data_type: timestamp
+        constraints: [{type: not_null}]
+      - name: valid_to
+        data_type: timestamp
+        constraints: [{type: not_null}]
+      - name: is_current
+        data_type: boolean
+    data_tests:
+      - one_current_version_per_key:
+          arguments:
+            key: customer_id
+
+  - name: dim_product
+    description: Type 1 product dimension (current attributes).
+    config:
+      contract: {enforced: true}
+    columns:
+      - name: product_sk
+        data_type: varchar
+        constraints: [{type: not_null}]
+        data_tests: [unique]
+      - name: product_id
+        data_type: integer
+        constraints: [{type: not_null}]
+        data_tests: [unique]
+      - name: sku
+        data_type: varchar
+      - name: product_name
+        data_type: varchar
+      - name: category
+        data_type: varchar
+      - name: list_price
+        data_type: decimal(12,2)
+      - name: is_discontinued
+        data_type: boolean
+
+  - name: dim_date
+    description: Calendar dimension, 2025-01-01 to 2027-12-31.
+    config:
+      contract: {enforced: true}
+    columns:
+      - name: date_key
+        data_type: integer
+        constraints: [{type: not_null}]
+        data_tests: [unique]
+      - name: date_day
+        data_type: date
+      - name: year
+        data_type: integer
+      - name: quarter
+        data_type: integer
+      - name: month
+        data_type: integer
+      - name: day_of_week
+        data_type: integer
+      - name: is_weekend
+        data_type: boolean
+
+  - name: fct_order_lines
+    description: >
+      Order line fact. Grain = one row per order item. Incremental (delete+insert on
+      order_item_id), customer joined point-in-time to the SCD2 dimension.
+    config:
+      contract: {enforced: true}
+    columns:
+      - name: order_item_id
+        data_type: integer
+        constraints: [{type: not_null}]
+        data_tests: [unique]
+      - name: order_id
+        data_type: integer
+      - name: customer_sk
+        data_type: varchar
+        description: Must always resolve - a null here means the point-in-time join broke.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_customer')
+                field: customer_sk
+      - name: product_sk
+        data_type: varchar
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_product')
+                field: product_sk
+      - name: order_date_key
+        data_type: integer
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_key
+      - name: order_ts
+        data_type: timestamp
+      - name: order_status
+        data_type: varchar
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [placed, paid, shipped, cancelled]
+      - name: quantity
+        data_type: integer
+        data_tests: [non_negative]
+      - name: unit_price
+        data_type: decimal(12,2)
+      - name: discount
+        data_type: decimal(4,2)
+      - name: line_amount
+        data_type: decimal(12,2)
+        data_tests: [non_negative]
+      - name: is_void
+        data_type: boolean
+      - name: source_updated_at
+        data_type: timestamp

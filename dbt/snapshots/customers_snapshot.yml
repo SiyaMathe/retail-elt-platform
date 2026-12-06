@@ -1,0 +1,11 @@
+snapshots:
+  - name: customers_snapshot
+    description: >
+      SCD Type 2 history of customers. Every change to a customer's attributes (including a
+      soft delete) closes the current version and opens a new one.
+    relation: ref('stg_customers')
+    config:
+      unique_key: customer_id
+      strategy: timestamp
+      updated_at: updated_at
+      dbt_valid_to_current: "cast('9999-12-31' as timestamp)"
