@@ -1,0 +1,60 @@
+# Local stack: Postgres source + Airflow 3 (with its own metadata DB).
+#   docker compose up -d --build
+#   docker compose run --rm airflow bash -c "retail-elt seed-source"
+#   open http://localhost:8080 and trigger the retail_elt DAG
+
+x-airflow-env: &airflow-env
+  AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+  AIRFLOW__CORE__EXECUTOR: LocalExecutor
+  AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow-db:5432/airflow
+  AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"  # local dev only: no login
+  SOURCE_DB_URL: postgresql+psycopg://retail:retail@source-db:5432/retail_source
+  WAREHOUSE_PATH: /opt/airflow/warehouse/retail.duckdb
+  WATERMARK_LOOKBACK_SECONDS: ${WATERMARK_LOOKBACK_SECONDS:-0}
+  DBT_PROJECT_DIR: /opt/airflow/dbt
+
+services:
+  source-db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: retail
+      POSTGRES_PASSWORD: retail
+      POSTGRES_DB: retail_source
+    ports: ["5432:5432"]
+    volumes: [source-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U retail -d retail_source"]
+      interval: 5s
+      retries: 10
+
+  airflow-db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes: [airflow-db-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow -d airflow"]
+      interval: 5s
+      retries: 10
+
+  airflow:
+    build:
+      context: .
+      dockerfile: docker/airflow.Dockerfile
+    command: standalone
+    user: "${AIRFLOW_UID:-50000}:0"
+    environment: *airflow-env
+    ports: ["8080:8080"]
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./dbt:/opt/airflow/dbt
+      - ./warehouse:/opt/airflow/warehouse
+    depends_on:
+      source-db: {condition: service_healthy}
+      airflow-db: {condition: service_healthy}
+
+volumes:
+  source-data:
+  airflow-db-data:
