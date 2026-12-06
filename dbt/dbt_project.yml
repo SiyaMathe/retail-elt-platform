@@ -1,0 +1,27 @@
+name: retail_dw
+version: "1.0.0"
+config-version: 2
+profile: retail_dw
+
+model-paths: ["models"]
+snapshot-paths: ["snapshots"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+clean-targets: ["target", "dbt_packages"]
+
+models:
+  retail_dw:
+    staging:
+      +materialized: view
+      +schema: staging
+    marts:
+      +materialized: table
+      +schema: marts
+
+snapshots:
+  retail_dw:
+    +schema: snapshots
+
+data_tests:
+  retail_dw:
+    +severity: error
