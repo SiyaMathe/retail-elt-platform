@@ -1,0 +1,189 @@
+# retail-elt-platform
+
+[![CI](https://github.com/SiyaMathe/retail-elt-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/SiyaMathe/retail-elt-platform/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
+![dbt](https://img.shields.io/badge/dbt-1.9%2B-orange)
+![Airflow](https://img.shields.io/badge/Airflow-3.x-017CEE)
+
+An incremental ELT platform for a retail business: change data capture from a Postgres
+OLTP database into a DuckDB warehouse, data contracts at ingestion, a Kimball star schema
+with SCD Type 2 history built in dbt, and hourly orchestration in Airflow. Everything runs
+locally for free; the dbt models also target Snowflake.
+
+## What this project demonstrates
+
+| Skill | Where |
+| --- | --- |
+| Incremental loading / query-based CDC with watermarks | [`extract.py`](src/retail_elt/extract.py) |
+| Idempotent, atomic loads (safe retries and re-runs) | [`warehouse.py`](src/retail_elt/warehouse.py) |
+| Data contracts, schema-drift detection, quarantine | [`contracts/`](src/retail_elt/contracts) |
+| Soft deletes, late-arriving data, lookback windows | [`pipeline.py`](src/retail_elt/pipeline.py), tests |
+| dbt: staging → snapshot → marts, enforced model contracts | [`dbt/`](dbt) |
+| Kimball star schema, SCD Type 2, point-in-time joins | [`dim_customer`](dbt/models/marts/dim_customer.sql), [`fct_order_lines`](dbt/models/marts/fct_order_lines.sql) |
+| Incremental fact model with reconciliation test | [`fct_order_lines`](dbt/models/marts/fct_order_lines.sql), [`tests/`](dbt/tests) |
+| Orchestration: mapped tasks, retries, freshness gate | [`dags/retail_elt_dag.py`](dags/retail_elt_dag.py) |
+| Testing and CI: pytest, Postgres service, DAG integrity | [`tests/`](tests), [`ci.yml`](.github/workflows/ci.yml) |
+
+## Architecture
+
+```
+  ┌──────────────────────┐      hourly (Airflow 3)
+  │  Postgres (OLTP)     │      ┌──────────────────────────────────────────────────┐
+  │  customers products  │      │ extract_load[table]   ×4, one at a time, retries │
+  │  orders order_items  │─────▶│   1. read rows WHERE updated_at >= watermark     │
+  │  updated_at,         │      │   2. validate against the data contract          │
+  │  deleted_at (soft)   │      │   3. ONE DuckDB transaction:                     │
+  └──────────────────────┘      │        upsert raw · quarantine bad rows ·        │
+                                │        advance watermark · write load log        │
+                                └───────────────────────┬──────────────────────────┘
+                                                        ▼
+  ┌──────────────────────────────── DuckDB warehouse ───────────────────────────────┐
+  │ raw.*          latest version per key, is_deleted flag, _batch_id, _loaded_at   │
+  │ quarantine.*   rows that broke a contract, with reasons (reviewed, not lost)    │
+  │ meta.*         watermarks, load_log                                             │
+  │                                                                                 │
+  │   dbt source freshness ──▶ dbt build                                            │
+  │   staging.stg_*  (views: rename, cast, normalise)                               │
+  │        │                                                                        │
+  │        ├──▶ snapshots.customers_snapshot   (SCD2 history)                       │
+  │        ▼                                                                        │
+  │   marts.dim_customer (SCD2) ─┐                                                  │
+  │   marts.dim_product  (T1)  ──┼──▶ marts.fct_order_lines (incremental)           │
+  │   marts.dim_date           ──┘     grain: one row per order line                │
+  └─────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### Star schema
+
+```
+                    dim_date (date_key)
+                           │
+ dim_customer ──── fct_order_lines ──── dim_product
+ SCD Type 2        one row per order    Type 1
+ customer_sk       line: quantity,      product_sk
+ valid_from/to     unit_price,
+ is_current        discount,
+                   line_amount, is_void
+```
+
+## Quickstart
+
+### Option A: Docker (Postgres + Airflow UI)
+
+```bash
+cp .env.example .env
+echo "AIRFLOW_UID=$(id -u)" >> .env          # Linux/macOS: lets Airflow write ./warehouse
+docker compose up -d --build                 # Postgres source, Airflow metadata DB, Airflow
+docker compose run --rm airflow bash -c "retail-elt seed-source"
+```
+
+Open <http://localhost:8080>, unpause and trigger **retail_elt**. To give the next run some
+work, apply a batch of source changes (one row deliberately breaks the contract):
+
+```bash
+docker compose run --rm airflow bash -c "retail-elt simulate-changes --bad-row"
+```
+
+### Option B: local Python, no Airflow
+
+```bash
+python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+docker compose up -d source-db                        # or point SOURCE_DB_URL at any Postgres
+make demo     # seed → load → dbt build → change source → load → dbt build → watermarks
+make docs     # dbt docs + lineage graph on http://localhost:8081
+```
+
+### Tests
+
+```bash
+make test             # 29 tests on SQLite + DuckDB, no services needed
+make test-postgres    # the same tests against the Postgres container
+```
+
+## Design decisions
+
+**Inclusive watermark (`>=`) plus an optional lookback window.** A strict `>` loses rows
+from transactions that commit after the extract but carry a timestamp equal to the last
+watermark. Re-reading boundary rows is harmless because the load is an idempotent upsert;
+`WATERMARK_LOOKBACK_SECONDS` widens the window for sources with long-running transactions.
+Both behaviours have tests.
+
+**The watermark moves in the same transaction as the data.** Upsert, quarantine, watermark
+and load log commit together or not at all. A failed or retried task re-reads exactly the
+same window, so Airflow retries can never skip or duplicate data.
+
+**An older version never overwrites a newer one.** The upsert only applies when the incoming
+`updated_at` is at least the stored one, which protects against out-of-order replays.
+
+**Contracts at the boundary.** Each feed has a YAML contract with types, nullability, allowed
+values, patterns and ranges. A missing contracted column stops the load (breaking change);
+an extra column is logged and ignored; a bad row is quarantined with its reasons and the feed
+keeps flowing. Quarantine is keyed on primary key plus version, so re-reads never duplicate
+entries.
+
+**SCD Type 2 with a dbt snapshot, then a back-dated first version.** The first version of
+each customer gets `valid_from = 1900-01-01`, so orders placed before the customer was first
+snapshotted still resolve. A not-null test on `fct_order_lines.customer_sk` proves the
+point-in-time join never orphans a fact.
+
+**Point-in-time join in the fact.** Each order line joins the customer version valid at
+`order_ts`, so a customer moving city later doesn't rewrite last quarter's revenue by region.
+
+**Incremental fact on the later of the item and order timestamps.** An order status change
+(for example, cancelled) re-processes its lines even though the items didn't change.
+`delete+insert` on `order_item_id` keeps the model idempotent, and a reconciliation test
+compares totals with a full recompute from staging on every build.
+
+**Soft deletes, not hard deletes.** Deleted and cancelled lines stay in the fact with
+`is_void = true`, so history and audit totals remain explainable.
+
+**DuckDB means one writer.** The DAG runs table loads one at a time
+(`max_active_tis_per_dagrun=1`). On Snowflake or Postgres that limit would be lifted.
+
+## Running the models on Snowflake
+
+`dbt/profiles.yml` has a `snowflake` target and the SQL uses only portable functions and
+dbt cross-database macros. Load the `raw` tables into Snowflake (for example, with Snowpipe
+or `COPY INTO` from stage), set the `SNOWFLAKE_*` variables in `.env`, then:
+
+```bash
+cd dbt && DBT_TARGET=snowflake dbt build --profiles-dir .
+```
+
+## Limitations and next steps
+
+- **Hard deletes aren't captured.** Query-based CDC only sees rows that still exist. The fix
+  is log-based CDC (Debezium reading the Postgres WAL into Kafka), which is the next project.
+- The loader moves rows through Python, which suits thousands of rows per batch. For larger
+  volumes, bulk-copy to Parquet and load with `COPY`.
+- Raw tables are created from the contract. A contract version change would need a migration
+  step (add the column, backfill), which is out of scope here.
+
+## Project structure
+
+```
+├── dags/retail_elt_dag.py          Airflow DAG (mapped loads → freshness → dbt build)
+├── dbt/                            dbt project (DuckDB + Snowflake targets)
+│   ├── models/staging/             sources, freshness, stg_* views
+│   ├── snapshots/                  customers_snapshot (SCD2)
+│   ├── models/marts/               dims + incremental fact, enforced contracts
+│   ├── macros/                     surrogate_key, schema naming
+│   └── tests/                      reconciliation, SCD2 overlap, generic tests
+├── docker/airflow.Dockerfile       Airflow 3 image + loader + dbt-duckdb
+├── src/retail_elt/
+│   ├── contracts/                  YAML contracts + validator
+│   ├── extract.py                  watermark extraction
+│   ├── warehouse.py                atomic upsert / quarantine / watermark
+│   ├── pipeline.py                 run one table or all
+│   ├── source_db.py                OLTP schema, seed data, change simulator
+│   └── cli.py                      retail-elt seed-source | simulate-changes | run | watermarks
+├── tests/                          pytest: contracts, pipeline, dbt end-to-end, DAG integrity
+├── docker-compose.yml
+├── Makefile
+└── .github/workflows/ci.yml        lint → tests (SQLite + Postgres) → demo; DAG integrity
+```
+
+## License
+
+MIT
