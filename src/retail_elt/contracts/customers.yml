@@ -1,0 +1,18 @@
+# Data contract for the customers feed. The pipeline refuses to load a batch if a contracted
+# column disappears from the source (breaking change) and quarantines rows that break a rule.
+table: customers
+owner: crm-team
+primary_key: [customer_id]
+watermark_column: updated_at
+soft_delete_column: deleted_at
+columns:
+  customer_id: {type: integer, nullable: false, min: 1}
+  first_name: {type: string, nullable: false}
+  last_name: {type: string, nullable: false}
+  email: {type: string, nullable: false, pattern: '^[^@\s]+@[^@\s]+\.[^@\s]+$'}
+  city: {type: string, nullable: false}
+  country: {type: string, nullable: false, allowed: [ZA, GB, US]}
+  segment: {type: string, nullable: false, allowed: [consumer, small_business, corporate]}
+  created_at: {type: timestamp, nullable: false}
+  updated_at: {type: timestamp, nullable: false}
+  deleted_at: {type: timestamp, nullable: true}

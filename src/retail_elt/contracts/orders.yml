@@ -1,0 +1,13 @@
+table: orders
+owner: checkout-team
+primary_key: [order_id]
+watermark_column: updated_at
+soft_delete_column: deleted_at
+columns:
+  order_id: {type: integer, nullable: false, min: 1}
+  customer_id: {type: integer, nullable: false, min: 1}
+  order_ts: {type: timestamp, nullable: false}
+  status: {type: string, nullable: false, allowed: [placed, paid, shipped, cancelled]}
+  created_at: {type: timestamp, nullable: false}
+  updated_at: {type: timestamp, nullable: false}
+  deleted_at: {type: timestamp, nullable: true}

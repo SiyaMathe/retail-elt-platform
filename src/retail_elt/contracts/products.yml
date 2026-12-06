@@ -1,0 +1,14 @@
+table: products
+owner: merchandising-team
+primary_key: [product_id]
+watermark_column: updated_at
+soft_delete_column: deleted_at
+columns:
+  product_id: {type: integer, nullable: false, min: 1}
+  sku: {type: string, nullable: false, pattern: '^SKU-\d{5}$'}
+  name: {type: string, nullable: false}
+  category: {type: string, nullable: false}
+  unit_price: {type: decimal, nullable: false, min: 0}
+  created_at: {type: timestamp, nullable: false}
+  updated_at: {type: timestamp, nullable: false}
+  deleted_at: {type: timestamp, nullable: true}

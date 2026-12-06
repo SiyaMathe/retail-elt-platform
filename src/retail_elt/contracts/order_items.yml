@@ -1,0 +1,15 @@
+table: order_items
+owner: checkout-team
+primary_key: [order_item_id]
+watermark_column: updated_at
+soft_delete_column: deleted_at
+columns:
+  order_item_id: {type: integer, nullable: false, min: 1}
+  order_id: {type: integer, nullable: false, min: 1}
+  product_id: {type: integer, nullable: false, min: 1}
+  quantity: {type: integer, nullable: false, min: 1}
+  unit_price: {type: decimal, nullable: false, min: 0}
+  discount: {type: decimal, nullable: false, min: 0, max: 0.9}
+  created_at: {type: timestamp, nullable: false}
+  updated_at: {type: timestamp, nullable: false}
+  deleted_at: {type: timestamp, nullable: true}
