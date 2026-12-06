@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "retail-elt"
+version = "0.1.0"
+description = "Incremental CDC ELT from Postgres into a DuckDB warehouse, modelled with dbt and orchestrated by Airflow."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+authors = [{ name = "Siyabulela Mathe" }]
+dependencies = [
+    "sqlalchemy>=2.0",
+    "psycopg[binary]>=3.1",
+    "duckdb>=1.1",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+dbt = ["dbt-duckdb>=1.9"]
+dev = ["pytest>=8", "ruff>=0.5", "dbt-duckdb>=1.9"]
+
+[project.scripts]
+retail-elt = "retail_elt.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"retail_elt.contracts" = ["*.yml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+filterwarnings = [
+    "ignore:The default datetime adapter is deprecated:DeprecationWarning",
+    "ignore::sqlalchemy.exc.SAWarning",
+]
+markers = [
+    "integration: needs a running Postgres source (set SOURCE_DB_URL)",
+    "dbt: runs dbt against a temporary DuckDB warehouse",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]

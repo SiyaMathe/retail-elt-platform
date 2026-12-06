@@ -1,0 +1,9 @@
+{
+  "recommendations": [
+    "ms-python.python",
+    "charliermarsh.ruff",
+    "innoverio.vscode-dbt-power-user",
+    "ms-azuretools.vscode-docker",
+    "github.vscode-github-actions"
+  ]
+}
