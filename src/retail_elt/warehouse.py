@@ -16,16 +16,12 @@ import duckdb
 
 from retail_elt.config import utcnow
 from retail_elt.contracts import Contract
+from retail_elt.repositories import WatermarkRepository
 
 META_DDL = """
 CREATE SCHEMA IF NOT EXISTS raw;
 CREATE SCHEMA IF NOT EXISTS meta;
 CREATE SCHEMA IF NOT EXISTS quarantine;
-CREATE TABLE IF NOT EXISTS meta.watermarks (
-    table_name VARCHAR PRIMARY KEY,
-    watermark  TIMESTAMP NOT NULL,
-    updated_at TIMESTAMP NOT NULL
-);
 CREATE TABLE IF NOT EXISTS meta.load_log (
     batch_id         VARCHAR PRIMARY KEY,
     table_name       VARCHAR NOT NULL,
@@ -52,6 +48,7 @@ class Warehouse:
             path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = duckdb.connect(str(path))
         self.conn.execute(META_DDL)
+        self.watermark_repo = WatermarkRepository(self.conn)
 
     def close(self) -> None:
         self.conn.close()
@@ -85,15 +82,10 @@ class Warehouse:
 
     # -- watermarks ------------------------------------------------------------------------
     def get_watermark(self, table: str) -> datetime | None:
-        row = self.conn.execute(
-            "SELECT watermark FROM meta.watermarks WHERE table_name = ?", [table]
-        ).fetchone()
-        return row[0] if row else None
+        return self.watermark_repo.get(table)
 
     def watermarks(self) -> list[tuple[str, datetime]]:
-        return self.conn.execute(
-            "SELECT table_name, watermark FROM meta.watermarks ORDER BY table_name"
-        ).fetchall()
+        return self.watermark_repo.all()
 
     @staticmethod
     def _record_key(contract: Contract, row: dict) -> str:
@@ -185,14 +177,7 @@ class Warehouse:
                 )
 
             if watermark_after is not None:
-                self.conn.execute(
-                    """
-                    INSERT INTO meta.watermarks VALUES (?, ?, ?)
-                    ON CONFLICT (table_name) DO UPDATE SET
-                        watermark = excluded.watermark, updated_at = excluded.updated_at
-                """,
-                    [table, watermark_after, now],
-                )
+                self.watermark_repo.set(table, watermark_after, now)
 
             self.conn.execute(
                 "INSERT INTO meta.load_log VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
