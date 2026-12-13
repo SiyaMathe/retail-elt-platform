@@ -5,7 +5,7 @@ from datetime import datetime
 import duckdb
 import pytest
 
-from retail_elt.repositories import WatermarkRepository
+from retail_elt.repositories import LoadLogEntry, LoadLogRepository, WatermarkRepository
 
 T1 = datetime(2026, 1, 1, 9)
 T2 = datetime(2026, 1, 2, 9)
@@ -33,3 +33,35 @@ def test_watermark_writes_roll_back_with_the_callers_transaction(conn):
     repo.set("orders", T1, now=T1)
     conn.execute("ROLLBACK")
     assert repo.get("orders") is None
+
+
+def entry(batch_id, table="orders", started=T1, loaded=3):
+    return LoadLogEntry(
+        batch_id=batch_id,
+        table_name=table,
+        started_at=started,
+        finished_at=started,
+        extracted_rows=loaded,
+        loaded_rows=loaded,
+        quarantined_rows=0,
+        watermark_before=None,
+        watermark_after=started,
+        extra_columns=None,
+    )
+
+
+def test_load_log_round_trips_entries(conn):
+    repo = LoadLogRepository(conn)
+    repo.add(entry("b2", started=T2))
+    repo.add(entry("b1"))
+    repo.add(entry("c1", table="customers"))
+    assert [e.batch_id for e in repo.for_table("orders")] == ["b1", "b2"]
+    assert repo.get("b2") == entry("b2", started=T2)
+    assert repo.get("missing") is None
+
+
+def test_load_log_rejects_a_duplicate_batch_id(conn):
+    repo = LoadLogRepository(conn)
+    repo.add(entry("b1"))
+    with pytest.raises(duckdb.ConstraintException):
+        repo.add(entry("b1"))

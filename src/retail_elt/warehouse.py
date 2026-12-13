@@ -16,24 +16,12 @@ import duckdb
 
 from retail_elt.config import utcnow
 from retail_elt.contracts import Contract
-from retail_elt.repositories import WatermarkRepository
+from retail_elt.repositories import LoadLogEntry, LoadLogRepository, WatermarkRepository
 
 META_DDL = """
 CREATE SCHEMA IF NOT EXISTS raw;
 CREATE SCHEMA IF NOT EXISTS meta;
 CREATE SCHEMA IF NOT EXISTS quarantine;
-CREATE TABLE IF NOT EXISTS meta.load_log (
-    batch_id         VARCHAR PRIMARY KEY,
-    table_name       VARCHAR NOT NULL,
-    started_at       TIMESTAMP NOT NULL,
-    finished_at      TIMESTAMP NOT NULL,
-    extracted_rows   INTEGER NOT NULL,
-    loaded_rows      INTEGER NOT NULL,
-    quarantined_rows INTEGER NOT NULL,
-    watermark_before TIMESTAMP,
-    watermark_after  TIMESTAMP,
-    extra_columns    VARCHAR
-);
 """
 
 
@@ -49,6 +37,7 @@ class Warehouse:
         self.conn = duckdb.connect(str(path))
         self.conn.execute(META_DDL)
         self.watermark_repo = WatermarkRepository(self.conn)
+        self.load_log = LoadLogRepository(self.conn)
 
     def close(self) -> None:
         self.conn.close()
@@ -179,20 +168,19 @@ class Warehouse:
             if watermark_after is not None:
                 self.watermark_repo.set(table, watermark_after, now)
 
-            self.conn.execute(
-                "INSERT INTO meta.load_log VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                [
-                    batch_id,
-                    table,
-                    started_at,
-                    now,
-                    extracted,
-                    loaded,
-                    len(quarantined),
-                    watermark_before,
-                    watermark_after,
-                    ",".join(extra_columns) or None,
-                ],
+            self.load_log.add(
+                LoadLogEntry(
+                    batch_id=batch_id,
+                    table_name=table,
+                    started_at=started_at,
+                    finished_at=now,
+                    extracted_rows=extracted,
+                    loaded_rows=loaded,
+                    quarantined_rows=len(quarantined),
+                    watermark_before=watermark_before,
+                    watermark_after=watermark_after,
+                    extra_columns=",".join(extra_columns) or None,
+                )
             )
             self.conn.execute("COMMIT")
         except Exception:
