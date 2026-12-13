@@ -8,10 +8,15 @@ their writes in the batch transaction, which keeps every load all-or-nothing.
 
 from __future__ import annotations
 
+import json
+from collections.abc import Mapping, Sequence
 from dataclasses import astuple, dataclass
 from datetime import datetime
+from typing import Any
 
 import duckdb
+
+from retail_elt.contracts import Contract
 
 
 class WatermarkRepository:
@@ -112,3 +117,65 @@ class LoadLogRepository:
             "SELECT * FROM meta.load_log WHERE batch_id = ?", [batch_id]
         ).fetchone()
         return LoadLogEntry(*row) if row else None
+
+
+def _json_default(value: Any) -> str:
+    return value.isoformat() if isinstance(value, datetime) else str(value)
+
+
+class QuarantineRepository:
+    """Rows that broke their contract, parked per table with the reasons, for review.
+
+    An entry is keyed on primary key + watermark value, so re-reading the same bad version
+    (inclusive watermark, retries) never duplicates it, while a fixed-then-broken-again row
+    is recorded as a new entry.
+    """
+
+    def __init__(self, conn: duckdb.DuckDBPyConnection) -> None:
+        self.conn = conn
+        self.conn.execute("CREATE SCHEMA IF NOT EXISTS quarantine")
+
+    def ensure_table(self, table: str) -> None:
+        self.conn.execute(f"""
+            CREATE TABLE IF NOT EXISTS quarantine."{table}" (
+                _record_key     VARCHAR NOT NULL,
+                _batch_id       VARCHAR NOT NULL,
+                record          JSON NOT NULL,
+                reasons         VARCHAR[] NOT NULL,
+                _quarantined_at TIMESTAMP NOT NULL
+            )""")
+
+    @staticmethod
+    def record_key(contract: Contract, row: Mapping[str, Any]) -> str:
+        parts = [row.get(c) for c in (*contract.primary_key, contract.watermark_column)]
+        return json.dumps(parts, default=_json_default)
+
+    def add(
+        self,
+        contract: Contract,
+        entries: Sequence[tuple[Mapping[str, Any], list[str]]],
+        *,
+        batch_id: str,
+        now: datetime,
+    ) -> None:
+        """Park ``(row, reasons)`` pairs; already-parked versions are skipped."""
+        if not entries:
+            return
+        table = contract.table
+        self.ensure_table(table)
+        self.conn.executemany(
+            f'''INSERT INTO quarantine."{table}"
+                SELECT ?, ?, ?, ?, ?
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM quarantine."{table}" WHERE _record_key = ?)''',
+            [
+                [key, batch_id, json.dumps(row, default=_json_default), reasons, now, key]
+                for row, reasons in entries
+                for key in [self.record_key(contract, row)]
+            ],
+        )
+
+    def count(self, table: str) -> int:
+        self.ensure_table(table)
+        row = self.conn.execute(f'SELECT count(*) FROM quarantine."{table}"').fetchone()
+        return int(row[0]) if row else 0

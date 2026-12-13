@@ -7,26 +7,23 @@ the same window and produces the same result (idempotency).
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 import duckdb
 
 from retail_elt.config import utcnow
 from retail_elt.contracts import Contract
-from retail_elt.repositories import LoadLogEntry, LoadLogRepository, WatermarkRepository
+from retail_elt.repositories import (
+    LoadLogEntry,
+    LoadLogRepository,
+    QuarantineRepository,
+    WatermarkRepository,
+)
 
 META_DDL = """
 CREATE SCHEMA IF NOT EXISTS raw;
-CREATE SCHEMA IF NOT EXISTS meta;
-CREATE SCHEMA IF NOT EXISTS quarantine;
 """
-
-
-def _json_default(value: Any) -> str:
-    return value.isoformat() if isinstance(value, datetime) else str(value)
 
 
 class Warehouse:
@@ -38,6 +35,7 @@ class Warehouse:
         self.conn.execute(META_DDL)
         self.watermark_repo = WatermarkRepository(self.conn)
         self.load_log = LoadLogRepository(self.conn)
+        self.quarantine = QuarantineRepository(self.conn)
 
     def close(self) -> None:
         self.conn.close()
@@ -60,14 +58,7 @@ class Warehouse:
                 _loaded_at TIMESTAMP NOT NULL,
                 PRIMARY KEY ({pk})
             )""")
-        self.conn.execute(f"""
-            CREATE TABLE IF NOT EXISTS quarantine."{contract.table}" (
-                _record_key     VARCHAR NOT NULL,
-                _batch_id       VARCHAR NOT NULL,
-                record          JSON NOT NULL,
-                reasons         VARCHAR[] NOT NULL,
-                _quarantined_at TIMESTAMP NOT NULL
-            )""")
+        self.quarantine.ensure_table(contract.table)
 
     # -- watermarks ------------------------------------------------------------------------
     def get_watermark(self, table: str) -> datetime | None:
@@ -75,11 +66,6 @@ class Warehouse:
 
     def watermarks(self) -> list[tuple[str, datetime]]:
         return self.watermark_repo.all()
-
-    @staticmethod
-    def _record_key(contract: Contract, row: dict) -> str:
-        parts = [row.get(c) for c in (*contract.primary_key, contract.watermark_column)]
-        return json.dumps(parts, default=_json_default)
 
     # -- the atomic batch ------------------------------------------------------------------
     def apply_batch(
@@ -143,27 +129,12 @@ class Warehouse:
                 ).fetchone()[0]
                 self.conn.execute("DROP TABLE _stage")
 
-            if quarantined:
-                # Keyed on primary key + watermark value, so re-reading the same bad version
-                # (inclusive watermark, retries) never duplicates a quarantine entry.
-                self.conn.executemany(
-                    f'''INSERT INTO quarantine."{table}"
-                        SELECT ?, ?, ?, ?, ?
-                        WHERE NOT EXISTS (
-                            SELECT 1 FROM quarantine."{table}" WHERE _record_key = ?)''',
-                    [
-                        [
-                            key,
-                            batch_id,
-                            json.dumps(q["row"], default=_json_default),
-                            q["reasons"],
-                            now,
-                            key,
-                        ]
-                        for q in quarantined
-                        for key in [self._record_key(contract, q["row"])]
-                    ],
-                )
+            self.quarantine.add(
+                contract,
+                [(q["row"], q["reasons"]) for q in quarantined],
+                batch_id=batch_id,
+                now=now,
+            )
 
             if watermark_after is not None:
                 self.watermark_repo.set(table, watermark_after, now)
