@@ -13,6 +13,7 @@ class Settings:
     source_db_url: str
     warehouse_path: Path
     lookback_seconds: int
+    sink: str = "duckdb"
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -23,6 +24,7 @@ class Settings:
             ),
             warehouse_path=Path(os.environ.get("WAREHOUSE_PATH", "warehouse/retail.duckdb")),
             lookback_seconds=int(os.environ.get("WATERMARK_LOOKBACK_SECONDS", "0")),
+            sink=os.environ.get("WAREHOUSE_SINK", "duckdb"),
         )
 
 

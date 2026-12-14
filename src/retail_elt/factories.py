@@ -9,12 +9,16 @@ from __future__ import annotations
 from collections.abc import Callable
 from urllib.parse import urlsplit
 
-from retail_elt.ports import Source
+from retail_elt.config import Settings
+from retail_elt.ports import Sink, Source
+from retail_elt.sinks import DuckDBSink, InMemorySink
 from retail_elt.sources import CsvSource, SqlSource
 
 SourceFactory = Callable[[str], Source]
+SinkFactory = Callable[[Settings], Sink]
 
 _SOURCES: dict[str, SourceFactory] = {}
+_SINKS: dict[str, SinkFactory] = {}
 
 
 def register_source(*schemes: str) -> Callable[[SourceFactory], SourceFactory]:
@@ -51,3 +55,34 @@ def make_source(url: str) -> Source:
         known = ", ".join(sorted(_SOURCES))
         raise ValueError(f"no source registered for '{scheme}://' (known: {known})") from None
     return factory(url)
+
+
+def register_sink(name: str) -> Callable[[SinkFactory], SinkFactory]:
+    """Register a factory for ``WAREHOUSE_SINK=<name>``."""
+
+    def decorator(factory: SinkFactory) -> SinkFactory:
+        _SINKS[name] = factory
+        return factory
+
+    return decorator
+
+
+@register_sink("duckdb")
+def _duckdb_sink(settings: Settings) -> Sink:
+    return DuckDBSink(settings.warehouse_path)
+
+
+@register_sink("memory")
+def _memory_sink(settings: Settings) -> Sink:
+    return InMemorySink()
+
+
+def make_sink(settings: Settings, name: str | None = None) -> Sink:
+    """Build the sink named by ``name``, else by ``settings.sink`` (``WAREHOUSE_SINK``)."""
+    key = name or settings.sink
+    try:
+        factory = _SINKS[key]
+    except KeyError:
+        known = ", ".join(sorted(_SINKS))
+        raise ValueError(f"no sink registered as '{key}' (known: {known})") from None
+    return factory(settings)
