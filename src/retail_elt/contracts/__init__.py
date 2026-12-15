@@ -2,23 +2,32 @@
 
 from __future__ import annotations
 
-import re
-from dataclasses import dataclass, field
-from datetime import datetime
-from decimal import Decimal
-from functools import cache
+from dataclasses import dataclass
+from functools import cache, cached_property
 from importlib import resources
 from typing import Any
 
 import yaml
 
+from retail_elt.contracts.checks import (
+    PYTHON_TYPES,
+    AllowedValues,
+    ColumnCheck,
+    MatchesPattern,
+    Maximum,
+    Minimum,
+    NotNull,
+    OfType,
+    run_checks,
+)
+
 # contract type -> (DuckDB column type, accepted Python types)
 TYPES: dict[str, tuple[str, tuple[type, ...]]] = {
-    "integer": ("BIGINT", (int,)),
-    "string": ("VARCHAR", (str,)),
-    "decimal": ("DECIMAL(12, 2)", (Decimal, int, float)),
-    "timestamp": ("TIMESTAMP", (datetime,)),
-    "boolean": ("BOOLEAN", (bool,)),
+    "integer": ("BIGINT", PYTHON_TYPES["integer"]),
+    "string": ("VARCHAR", PYTHON_TYPES["string"]),
+    "decimal": ("DECIMAL(12, 2)", PYTHON_TYPES["decimal"]),
+    "timestamp": ("TIMESTAMP", PYTHON_TYPES["timestamp"]),
+    "boolean": ("BOOLEAN", PYTHON_TYPES["boolean"]),
 }
 
 
@@ -40,6 +49,22 @@ class ColumnRule:
     def duckdb_type(self) -> str:
         return TYPES[self.type][0]
 
+    def checks(self) -> list[ColumnCheck]:
+        """This column's rules as check objects, gate checks (null, type) first."""
+        checks: list[ColumnCheck] = []
+        if not self.nullable:
+            checks.append(NotNull(self.name))
+        checks.append(OfType(self.name, self.type))
+        if self.allowed is not None:
+            checks.append(AllowedValues(self.name, self.allowed))
+        if self.pattern is not None:
+            checks.append(MatchesPattern(self.name, self.pattern))
+        if self.min is not None:
+            checks.append(Minimum(self.name, self.min))
+        if self.max is not None:
+            checks.append(Maximum(self.name, self.max))
+        return checks
+
 
 @dataclass(frozen=True)
 class Contract:
@@ -49,7 +74,6 @@ class Contract:
     watermark_column: str
     soft_delete_column: str | None
     columns: tuple[ColumnRule, ...]
-    _patterns: dict[str, re.Pattern] = field(default_factory=dict, compare=False, repr=False)
 
     @property
     def column_names(self) -> list[str]:
@@ -65,30 +89,14 @@ class Contract:
             )
         return sorted(source_columns - set(self.column_names))
 
+    @cached_property
+    def _checks(self) -> dict[str, list[ColumnCheck]]:
+        return {rule.name: rule.checks() for rule in self.columns}
+
     def row_violations(self, row: dict[str, Any]) -> list[str]:
-        reasons = []
-        for rule in self.columns:
-            value = row.get(rule.name)
-            if value is None:
-                if not rule.nullable:
-                    reasons.append(f"{rule.name}: null not allowed")
-                continue
-            if isinstance(value, bool) and rule.type != "boolean":
-                reasons.append(f"{rule.name}: expected {rule.type}, got bool")
-                continue
-            if not isinstance(value, TYPES[rule.type][1]):
-                reasons.append(f"{rule.name}: expected {rule.type}, got {type(value).__name__}")
-                continue
-            if rule.allowed is not None and value not in rule.allowed:
-                reasons.append(f"{rule.name}: '{value}' not in {list(rule.allowed)}")
-            if rule.pattern is not None:
-                pattern = self._patterns.setdefault(rule.name, re.compile(rule.pattern))
-                if not pattern.fullmatch(str(value)):
-                    reasons.append(f"{rule.name}: '{value}' does not match {rule.pattern}")
-            if rule.min is not None and value < rule.min:
-                reasons.append(f"{rule.name}: {value} below minimum {rule.min}")
-            if rule.max is not None and value > rule.max:
-                reasons.append(f"{rule.name}: {value} above maximum {rule.max}")
+        reasons: list[str] = []
+        for name, checks in self._checks.items():
+            reasons.extend(run_checks(checks, row.get(name)))
         return reasons
 
     def validate(self, rows: list[dict[str, Any]]) -> tuple[list[dict], list[dict]]:

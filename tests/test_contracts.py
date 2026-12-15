@@ -102,3 +102,17 @@ def test_contract_rejects_unknown_type_and_bad_keys():
         parse_contract({**base, "columns": {**base["columns"], "x": {"type": "money"}}})
     with pytest.raises(ValueError, match="not a contracted column"):
         parse_contract({**base, "primary_key": ["missing"]})
+
+
+def test_contract_rules_compile_to_check_objects():
+    rule = next(c for c in load_contract("customers").columns if c.name == "email")
+    assert [type(c).__name__ for c in rule.checks()] == ["NotNull", "OfType", "MatchesPattern"]
+
+
+def test_several_rules_on_one_row_are_all_reported():
+    _, quarantined = load_contract("customers").validate(
+        [good_customer(email="nope", country="FR", customer_id=0)]
+    )
+    reasons = quarantined[0]["reasons"]
+    assert len(reasons) == 3
+    assert {r.split(":")[0] for r in reasons} == {"customer_id", "email", "country"}
