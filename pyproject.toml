@@ -19,7 +19,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dbt = ["dbt-duckdb>=1.9"]
-dev = ["pytest>=8", "ruff>=0.5", "dbt-duckdb>=1.9"]
+dev = ["pytest>=8", "ruff>=0.5", "mypy>=1.11", "types-PyYAML>=6.0", "dbt-duckdb>=1.9"]
 
 [project.scripts]
 retail-elt = "retail_elt.cli:main"
@@ -28,6 +28,7 @@ retail-elt = "retail_elt.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
+"retail_elt" = ["py.typed"]
 "retail_elt.contracts" = ["*.yml"]
 
 [tool.pytest.ini_options]
@@ -48,3 +49,9 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["src"]
+strict = true
+warn_unreachable = true

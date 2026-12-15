@@ -99,9 +99,12 @@ class Contract:
             reasons.extend(run_checks(checks, row.get(name)))
         return reasons
 
-    def validate(self, rows: list[dict[str, Any]]) -> tuple[list[dict], list[dict]]:
+    def validate(
+        self, rows: list[dict[str, Any]]
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """Split rows into (valid, quarantined); quarantined rows carry their reasons."""
-        valid, quarantined = [], []
+        valid: list[dict[str, Any]] = []
+        quarantined: list[dict[str, Any]] = []
         for row in rows:
             reasons = self.row_violations(row)
             if reasons:

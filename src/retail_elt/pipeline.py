@@ -7,6 +7,7 @@ import uuid
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import Engine
 
@@ -31,7 +32,7 @@ class LoadResult:
     watermark_before: datetime | None
     watermark_after: datetime | None
 
-    def as_dict(self) -> dict:
+    def as_dict(self) -> dict[str, Any]:
         data = asdict(self)
         for key in ("watermark_before", "watermark_after"):
             data[key] = data[key].isoformat() if data[key] else None

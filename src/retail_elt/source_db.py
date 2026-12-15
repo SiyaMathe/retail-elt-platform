@@ -12,8 +12,10 @@ All timestamps are naive UTC.
 from __future__ import annotations
 
 import random
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import (
     Column,
@@ -32,6 +34,8 @@ from sqlalchemy import (
 )
 
 from retail_elt.config import utcnow
+
+Row = dict[str, Any]
 
 metadata = MetaData()
 
@@ -146,7 +150,7 @@ def drop_schema(engine: Engine) -> None:
     metadata.drop_all(engine)
 
 
-def _customer(rng: random.Random, customer_id: int, ts: datetime) -> dict:
+def _customer(rng: random.Random, customer_id: int, ts: datetime) -> Row:
     first, last = rng.choice(FIRST_NAMES), rng.choice(LAST_NAMES)
     country = rng.choice(list(CITIES))
     return {
@@ -163,8 +167,15 @@ def _customer(rng: random.Random, customer_id: int, ts: datetime) -> dict:
     }
 
 
-def _order_with_items(rng, order_id, customer_id, ts, product_rows, next_item_id):
-    order = {
+def _order_with_items(
+    rng: random.Random,
+    order_id: int,
+    customer_id: int,
+    ts: datetime,
+    product_rows: Sequence[Row],
+    next_item_id: int,
+) -> tuple[Row, list[Row], int]:
+    order: Row = {
         "order_id": order_id,
         "customer_id": customer_id,
         "order_ts": ts,
@@ -173,7 +184,7 @@ def _order_with_items(rng, order_id, customer_id, ts, product_rows, next_item_id
         "updated_at": ts,
         "deleted_at": None,
     }
-    items = []
+    items: list[Row] = []
     for product in rng.sample(product_rows, k=rng.randint(1, 4)):
         items.append(
             {
