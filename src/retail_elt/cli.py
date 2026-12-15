@@ -33,6 +33,16 @@ def main(argv: list[str] | None = None) -> int:
         action="append",
         help="load only this table (repeatable); default: all",
     )
+    run.add_argument(
+        "--source",
+        metavar="URL",
+        help="override SOURCE_DB_URL, e.g. csv://drops/2026-12-12 for a folder of CSV files",
+    )
+    run.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="extract and validate into an in-memory sink; the warehouse is not touched",
+    )
     sub.add_parser("watermarks", help="show the stored watermark per table")
     args = parser.parse_args(argv)
 
@@ -52,7 +62,12 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
     elif args.command == "run":
-        results = run_all(settings, tuple(args.table) if args.table else TABLES)
+        results = run_all(
+            settings,
+            tuple(args.table) if args.table else TABLES,
+            source_url=args.source,
+            sink="memory" if args.dry_run else None,
+        )
         print(json.dumps([r.as_dict() for r in results], indent=2))
     elif args.command == "watermarks":
         with Warehouse(settings.warehouse_path) as wh:

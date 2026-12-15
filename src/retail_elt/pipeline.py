@@ -8,15 +8,15 @@ from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from datetime import datetime
 
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import Engine
 
 from retail_elt import TABLES
 from retail_elt.config import Settings, utcnow
 from retail_elt.contracts import load_contract
 from retail_elt.extract import extract
+from retail_elt.factories import make_sink, make_source
 from retail_elt.ports import Batch, QuarantinedRow, Row, Sink, Source
 from retail_elt.sources import SqlSource
-from retail_elt.warehouse import Warehouse
 
 log = logging.getLogger(__name__)
 
@@ -110,11 +110,24 @@ def run_table(
     return IncrementalLoader(source, warehouse, lookback_seconds).run(table)
 
 
-def run_all(settings: Settings | None = None, tables: tuple[str, ...] = TABLES) -> list[LoadResult]:
+def run_all(
+    settings: Settings | None = None,
+    tables: Iterable[str] = TABLES,
+    *,
+    source_url: str | None = None,
+    sink: str | None = None,
+) -> list[LoadResult]:
+    """Load ``tables`` from the configured source into the configured sink.
+
+    ``source_url`` and ``sink`` override ``SOURCE_DB_URL`` and ``WAREHOUSE_SINK``.
+    """
     settings = settings or Settings.from_env()
-    engine = create_engine(settings.source_db_url)
+    source = make_source(source_url or settings.source_db_url)
     try:
-        with Warehouse(settings.warehouse_path) as wh:
-            return [run_table(t, engine, wh, settings.lookback_seconds) for t in tables]
+        target = make_sink(settings, sink)
+        try:
+            return IncrementalLoader(source, target, settings.lookback_seconds).run_many(tables)
+        finally:
+            target.close()
     finally:
-        engine.dispose()
+        source.close()

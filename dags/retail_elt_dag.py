@@ -43,19 +43,11 @@ DBT = f"cd {DBT_DIR} && dbt --no-use-colors"
 def retail_elt():
     @task(max_active_tis_per_dagrun=1)
     def extract_load(table: str) -> dict:
-        from sqlalchemy import create_engine
+        from retail_elt.pipeline import run_all
 
-        from retail_elt.config import Settings
-        from retail_elt.pipeline import run_table
-        from retail_elt.warehouse import Warehouse
-
-        settings = Settings.from_env()
-        engine = create_engine(settings.source_db_url)
-        try:
-            with Warehouse(settings.warehouse_path) as wh:
-                return run_table(table, engine, wh, settings.lookback_seconds).as_dict()
-        finally:
-            engine.dispose()
+        # Source and sink are built from SOURCE_DB_URL / WAREHOUSE_SINK by the factories.
+        [result] = run_all(tables=(table,))
+        return result.as_dict()
 
     loads = extract_load.expand(table=TABLES)
 
