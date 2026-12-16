@@ -101,6 +101,39 @@ make test             # 29 tests on SQLite + DuckDB, no services needed
 make test-postgres    # the same tests against the Postgres container
 ```
 
+## Code design
+
+The loader is built around two small interfaces (ports) and swappable implementations
+(adapters). `IncrementalLoader` depends only on the `Source` and `Sink` protocols. It never
+knows whether rows come from Postgres or a CSV drop, or whether they go to DuckDB or memory.
+
+```
+              ┌──────────────── IncrementalLoader ────────────────┐
+              │ watermark → extract → validate (contract) → write │
+              └───────┬─────────────────────────────────┬─────────┘
+                      │ Source (Protocol)               │ Sink (Protocol)
+           ┌──────────┴──────────┐           ┌──────────┴──────────┐
+       SqlSource             CsvSource   DuckDBSink           InMemorySink
+   Postgres / SQLite       csv://folder   (Warehouse)          --dry-run, tests
+                                           │ uses
+                          WatermarkRepository · LoadLogRepository · QuarantineRepository
+```
+
+| Pattern / principle | Where | Why it is there |
+| --- | --- | --- |
+| **Strategy** via `typing.Protocol` | [`ports.py`](src/retail_elt/ports.py), [`sources/`](src/retail_elt/sources), [`sinks/`](src/retail_elt/sinks) | Sources and sinks are interchangeable; the loader is written once. |
+| **Dependency inversion** | [`IncrementalLoader`](src/retail_elt/pipeline.py) | The high-level policy (CDC, watermarks, quarantine) depends on interfaces, not on DuckDB or SQLAlchemy. Adapters are injected. |
+| **Factory + registry** | [`factories.py`](src/retail_elt/factories.py) | `make_source(url)` picks the adapter from the URL scheme, `make_sink(settings)` from `WAREHOUSE_SINK`. New adapters register with a decorator. There is no `if/elif` chain to edit (open/closed). |
+| **Template Method** | [`contracts/checks.py`](src/retail_elt/contracts/checks.py) | `ColumnCheck.run()` fixes the algorithm (does it apply? → evaluate → explain). `NotNull`, `OfType`, `AllowedValues`, `MatchesPattern`, `Minimum` and `Maximum` fill in the steps. A new rule is a new subclass. |
+| **Repository** | [`repositories.py`](src/retail_elt/repositories.py) | Watermark, load-log and quarantine SQL is in one place. Repositories join the caller's transaction, so a batch stays all-or-nothing. |
+| **Value objects** | `Batch`, `QuarantinedRow`, `LoadResult`, `LoadLogEntry`, `Contract`, `Settings` | Frozen dataclasses: immutable, comparable and safe to pass between layers. |
+| **Liskov substitution, tested** | [`tests/test_sink_contract.py`](tests/test_sink_contract.py) | One behavioural suite runs against every sink. A new sink that passes it can replace any other. |
+| **Static typing** | `mypy --strict` in CI | Interfaces are checked, not just documented. |
+
+**Adding a sink, for example Snowflake:** write a class with `get_watermark`, `write` and
+`close`, and register it with `@register_sink("snowflake")`. Then add it to the fixture in
+`test_sink_contract.py`. `IncrementalLoader`, the CLI and the DAG need no changes.
+
 ## Design decisions
 
 **Inclusive watermark (`>=`) plus an optional lookback window.** A strict `>` loses rows
