@@ -19,6 +19,8 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check src tests dags
       - run: ruff format --check src tests dags
+      - name: mypy --strict (type-checks the whole package)
+        run: mypy
       - name: dbt parse (compiles every model, test and contract)
         run: cd dbt && dbt parse --profiles-dir . --no-use-colors
 

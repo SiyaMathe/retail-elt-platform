@@ -1,4 +1,4 @@
-.PHONY: install lint test test-postgres demo dbt-build docs up seed down clean
+.PHONY: install lint typecheck test test-postgres demo dbt-build docs up seed down clean
 
 export WAREHOUSE_PATH ?= $(CURDIR)/warehouse/retail.duckdb
 export SOURCE_DB_URL ?= postgresql+psycopg://retail:retail@localhost:5432/retail_source
@@ -6,10 +6,14 @@ export SOURCE_DB_URL ?= postgresql+psycopg://retail:retail@localhost:5432/retail
 install:            ## create .venv and install the package with dev tools
 	python -m venv .venv && .venv/bin/pip install -U pip && .venv/bin/pip install -e ".[dev]"
 
-lint:               ## ruff lint + format check, sqlfluff-free dbt parse
+lint:               ## ruff lint + format check, mypy --strict, dbt parse
 	ruff check src tests dags
 	ruff format --check src tests dags
+	mypy
 	cd dbt && dbt parse --profiles-dir . --no-use-colors
+
+typecheck:          ## mypy --strict over src (config in pyproject.toml)
+	mypy
 
 test:               ## unit + dbt tests on SQLite/DuckDB (no services needed)
 	pytest
