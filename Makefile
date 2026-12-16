@@ -1,4 +1,4 @@
-.PHONY: install lint typecheck test test-postgres demo dbt-build docs up seed down clean
+.PHONY: install lint typecheck test test-postgres demo demo-csv dbt-build docs up seed down clean
 
 export WAREHOUSE_PATH ?= $(CURDIR)/warehouse/retail.duckdb
 export SOURCE_DB_URL ?= postgresql+psycopg://retail:retail@localhost:5432/retail_source
@@ -29,6 +29,9 @@ demo:               ## full cycle against the docker Postgres: seed, load, build
 	retail-elt run
 	cd dbt && dbt build --profiles-dir .
 	retail-elt watermarks
+
+demo-csv:           ## dry-run load of the sample CSV drop (no database or warehouse needed)
+	retail-elt run --dry-run --table customers --table products --source csv://examples/csv_drop
 
 dbt-build:
 	cd dbt && dbt build --profiles-dir .

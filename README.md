@@ -99,14 +99,15 @@ Other ways to run a load:
 
 ```bash
 retail-elt run --dry-run                          # validate everything; write nothing
-retail-elt run --table products --source csv://drops/2026-12-12   # load a folder of CSVs
+retail-elt run --table products --source csv://examples/csv_drop  # load a folder of CSVs
+make demo-csv                                     # dry run of the sample CSV drop
 WAREHOUSE_SINK=memory retail-elt run              # pick the sink from the environment
 ```
 
 ### Tests
 
 ```bash
-make test             # 91 tests on SQLite + DuckDB, no services needed
+make test             # 93 tests on SQLite + DuckDB, no services needed
 make typecheck        # mypy --strict
 make test-postgres    # the same tests against the Postgres container
 ```

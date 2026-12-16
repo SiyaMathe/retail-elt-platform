@@ -1,0 +1,4 @@
+customer_id,first_name,last_name,email,city,country,segment,created_at,updated_at,deleted_at
+501,Naledi,Khumalo,naledi.khumalo501@example.com,Durban,ZA,consumer,2026-12-01T08:00:00,2026-12-01T08:00:00,
+502,Oliver,Taylor,oliver.taylor502@example.com,London,GB,corporate,2026-12-01T08:00:00,2026-12-02T11:00:00,
+503,Amara,Pillay,not-an-email,Cape Town,ZA,small_business,2026-12-01T08:00:00,2026-12-03T16:45:00,

@@ -1,0 +1,5 @@
+product_id,sku,name,category,unit_price,created_at,updated_at,deleted_at
+101,SKU-00101,Desk lamp,Home,349.00,2026-12-01T08:00:00,2026-12-01T08:00:00,
+102,SKU-00102,Trail backpack,Outdoor,1299.00,2026-12-01T08:00:00,2026-12-02T10:30:00,
+103,SKU-00103,Noise-cancelling headphones,Electronics,4999.00,2026-12-01T08:00:00,2026-12-03T14:15:00,
+104,SKU-00104,Stapler,Office,89.00,2026-12-01T08:00:00,2026-12-04T09:00:00,2026-12-04T09:00:00
