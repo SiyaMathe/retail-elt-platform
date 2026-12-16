@@ -14,7 +14,8 @@ locally for free; the dbt models also target Snowflake.
 
 | Skill | Where |
 | --- | --- |
-| Incremental loading / query-based CDC with watermarks | [`extract.py`](src/retail_elt/extract.py) |
+| Incremental loading / query-based CDC with watermarks | [`extract.py`](src/retail_elt/extract.py), [`pipeline.py`](src/retail_elt/pipeline.py) |
+| OOP design: protocols, Strategy, Factory, Template Method, Repository | [Code design](#code-design) |
 | Idempotent, atomic loads (safe retries and re-runs) | [`warehouse.py`](src/retail_elt/warehouse.py) |
 | Data contracts, schema-drift detection, quarantine | [`contracts/`](src/retail_elt/contracts) |
 | Soft deletes, late-arriving data, lookback windows | [`pipeline.py`](src/retail_elt/pipeline.py), tests |
@@ -22,7 +23,7 @@ locally for free; the dbt models also target Snowflake.
 | Kimball star schema, SCD Type 2, point-in-time joins | [`dim_customer`](dbt/models/marts/dim_customer.sql), [`fct_order_lines`](dbt/models/marts/fct_order_lines.sql) |
 | Incremental fact model with reconciliation test | [`fct_order_lines`](dbt/models/marts/fct_order_lines.sql), [`tests/`](dbt/tests) |
 | Orchestration: mapped tasks, retries, freshness gate | [`dags/retail_elt_dag.py`](dags/retail_elt_dag.py) |
-| Testing and CI: pytest, Postgres service, DAG integrity | [`tests/`](tests), [`ci.yml`](.github/workflows/ci.yml) |
+| Testing and CI: pytest, mypy --strict, Postgres service, DAG integrity | [`tests/`](tests), [`ci.yml`](.github/workflows/ci.yml) |
 
 ## Architecture
 
@@ -94,10 +95,19 @@ make demo     # seed → load → dbt build → change source → load → dbt b
 make docs     # dbt docs + lineage graph on http://localhost:8081
 ```
 
+Other ways to run a load:
+
+```bash
+retail-elt run --dry-run                          # validate everything; write nothing
+retail-elt run --table products --source csv://drops/2026-12-12   # load a folder of CSVs
+WAREHOUSE_SINK=memory retail-elt run              # pick the sink from the environment
+```
+
 ### Tests
 
 ```bash
-make test             # 29 tests on SQLite + DuckDB, no services needed
+make test             # 91 tests on SQLite + DuckDB, no services needed
+make typecheck        # mypy --strict
 make test-postgres    # the same tests against the Postgres container
 ```
 
@@ -205,16 +215,22 @@ cd dbt && DBT_TARGET=snowflake dbt build --profiles-dir .
 │   └── tests/                      reconciliation, SCD2 overlap, generic tests
 ├── docker/airflow.Dockerfile       Airflow 3 image + loader + dbt-duckdb
 ├── src/retail_elt/
-│   ├── contracts/                  YAML contracts + validator
-│   ├── extract.py                  watermark extraction
-│   ├── warehouse.py                atomic upsert / quarantine / watermark
-│   ├── pipeline.py                 run one table or all
+│   ├── ports.py                    Source and Sink protocols, Batch value object
+│   ├── sources/                    SqlSource (Postgres/SQLite), CsvSource
+│   ├── sinks/                      DuckDBSink, InMemorySink
+│   ├── factories.py                make_source / make_sink + adapter registries
+│   ├── repositories.py             watermark, load-log and quarantine repositories
+│   ├── contracts/                  YAML contracts + Template Method column checks
+│   ├── extract.py                  watermark extraction from any Source
+│   ├── warehouse.py                DuckDB sink: atomic upsert, owns the transaction
+│   ├── pipeline.py                 IncrementalLoader, run_table, run_all
 │   ├── source_db.py                OLTP schema, seed data, change simulator
 │   └── cli.py                      retail-elt seed-source | simulate-changes | run | watermarks
-├── tests/                          pytest: contracts, pipeline, dbt end-to-end, DAG integrity
+├── tests/                          pytest: contracts, checks, adapters, shared sink suite,
+│                                   loader, CLI, pipeline, dbt end-to-end, DAG integrity
 ├── docker-compose.yml
 ├── Makefile
-└── .github/workflows/ci.yml        lint → tests (SQLite + Postgres) → demo; DAG integrity
+└── .github/workflows/ci.yml        lint + mypy → tests (SQLite + Postgres) → demo; DAG integrity
 ```
 
 ## License
